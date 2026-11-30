@@ -1,4 +1,5 @@
 const express = require('express');
+const path = require('path');
 const helmet = require('helmet');
 const cors = require('cors');
 const mongoSanitize = require('express-mongo-sanitize');
@@ -50,6 +51,9 @@ app.use(
 // Body parser with size limit
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Static file uploads
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 // Compression
 app.use(compression());
@@ -136,6 +140,8 @@ app.use('/api/reports', require('./routes/reportRoutes'));
 app.use('/api/payroll/masters', require('./routes/allowanceDeductionRoutes'));
 app.use('/api/payroll/salary-configs', require('./routes/salaryConfigRoutes'));
 app.use('/api/payroll/payslips', require('./routes/payslipRoutes'));
+app.use('/api/support', require('./routes/supportRoutes'));
+app.use('/api/tickets', require('./routes/supportRoutes'));
 // app.use('/api/leave-policies', require('./routes/leavePolicyRoutes'));
 
 app.get('/api/list-attendance', async (req, res) => {

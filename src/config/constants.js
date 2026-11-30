@@ -78,6 +78,25 @@ const NOTIFICATION_TYPES = {
   BIRTHDAY: 'birthday',
   ANNOUNCEMENT: 'announcement',
   SYSTEM: 'system',
+  TICKET_CREATED: 'ticket-created',
+  TICKET_UPDATED: 'ticket-updated',
+  TICKET_REPLY: 'ticket-reply',
+};
+
+// Support Ticket Status
+const SUPPORT_TICKET_STATUS = {
+  OPEN: 'open',
+  IN_PROGRESS: 'in-progress',
+  RESOLVED: 'resolved',
+  CLOSED: 'closed',
+};
+
+// Support Ticket Priority
+const SUPPORT_TICKET_PRIORITY = {
+  LOW: 'low',
+  MEDIUM: 'medium',
+  HIGH: 'high',
+  URGENT: 'urgent',
 };
 
 // Days of Week
@@ -121,4 +140,6 @@ module.exports = {
   SESSION_EXPIRY_SECONDS,
   MAX_LOGIN_ATTEMPTS,
   ACCOUNT_LOCK_DURATION_MINUTES,
+  SUPPORT_TICKET_STATUS,
+  SUPPORT_TICKET_PRIORITY,
 };

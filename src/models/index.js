@@ -10,6 +10,8 @@ const Announcement = require('./Announcement');
 const Notification = require('./Notification');
 const Holiday = require('./Holiday');
 const AuditLog = require('./AuditLog');
+const SupportTicket = require('./SupportTicket');
+const SupportSettings = require('./SupportSettings');
 
 module.exports = {
   User,
@@ -24,4 +26,6 @@ module.exports = {
   Notification,
   Holiday,
   AuditLog,
+  SupportTicket,
+  SupportSettings,
 };
