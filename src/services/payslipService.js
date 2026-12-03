@@ -15,11 +15,48 @@ const isBasicComponent = (master) => {
   return code === 'BASIC' || name === 'basic' || name === 'basic salary';
 };
 
+const resolveMasterForDate = (master, targetDate) => {
+  if (!master || !Array.isArray(master.revisions) || master.revisions.length === 0 || !targetDate) {
+    return master;
+  }
+  const masterObj = master.toObject ? master.toObject() : { ...master };
+  const targetMs = new Date(targetDate).getTime();
+  const matched = [...masterObj.revisions]
+    .filter((r) => new Date(r.effectiveFrom).getTime() <= targetMs)
+    .sort((a, b) => new Date(b.effectiveFrom).getTime() - new Date(a.effectiveFrom).getTime())[0];
+
+  if (!matched) {
+    return masterObj;
+  }
+
+  return {
+    ...masterObj,
+    calculationType: matched.calculationType,
+    value: matched.value,
+    percentageOf: matched.percentageOf,
+    slabs: matched.slabs,
+    isBalancing: matched.isBalancing,
+    isTaxable: matched.isTaxable,
+    effectiveFrom: matched.effectiveFrom,
+  };
+};
+
+const resolveSalaryConfigMastersForDate = (salaryConfig, targetDate) => {
+  if (!salaryConfig) return salaryConfig;
+  const cfg = salaryConfig.toObject ? salaryConfig.toObject() : { ...salaryConfig };
+  cfg.items = (cfg.items || []).map((item) => ({
+    ...item,
+    masterId: resolveMasterForDate(item.masterId, targetDate),
+  }));
+  return cfg;
+};
+
 const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualOverrides = {}, additionalEarnings = []) => {
   const items = [];
   let grossEarnings = 0;
   let totalDeductions = 0;
   let basicComponentValue = 0;
+  let manualEarningDelta = 0;
 
   const baseAmount = Number(salaryConfig.monthlyCTC || salaryConfig.basicSalary || 0);
   const safeTotalDays = Number(totalDays) || 30;
@@ -38,16 +75,22 @@ const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualO
   });
 
   const recordItem = (master, rawFinalAmount, isManualOverride) => {
+    const defaultRounded = Math.round(rawFinalAmount);
     let finalAmount = rawFinalAmount;
     let overridden = isManualOverride;
 
     const mId = String(master._id);
-    if (hasNumericOverride(manualOverrides[mId])) {
+    const hasPayslipOverride = hasNumericOverride(manualOverrides[mId]);
+    if (hasPayslipOverride) {
       finalAmount = Number(manualOverrides[mId]);
       overridden = true;
     }
 
-    const rounded = Math.round(finalAmount * 100) / 100;
+    const rounded = Math.round(finalAmount);
+    if (hasPayslipOverride && master.type === 'ALLOWANCE') {
+      manualEarningDelta += (rounded - defaultRounded);
+    }
+
     items.push({
       masterId: master._id,
       name: master.name,
@@ -158,7 +201,7 @@ const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualO
   let additionalEarningsTotal = 0;
   for (const extra of additionalEarnings) {
     if (!extra.name || !extra.amount) continue;
-    const rounded = Math.round(Number(extra.amount) * 100) / 100;
+    const rounded = Math.round(Number(extra.amount));
     items.push({
       masterId: null,
       name: extra.name,
@@ -171,17 +214,20 @@ const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualO
     additionalEarningsTotal += rounded;
   }
 
-  // Net Pay = (Prorated Monthly CTC + Additional Earnings) - Total Deductions
+  // Net Pay = (Prorated Monthly CTC + Manual Earning Overrides Delta + Additional Earnings) - Total Deductions
   // (Falls back to grossEarnings - totalDeductions only if monthlyCTC is not set)
-  const netPayBase = adjustedCTC > 0 ? adjustedCTC + additionalEarningsTotal : grossEarnings;
-  const netPay = netPayBase - totalDeductions;
+  const roundedAdjustedCTC = Math.round(adjustedCTC);
+  const netPayBase = roundedAdjustedCTC > 0
+    ? roundedAdjustedCTC + manualEarningDelta + additionalEarningsTotal
+    : grossEarnings;
+  const netPay = Math.round(netPayBase - totalDeductions);
 
   return {
     items,
-    grossEarnings: Math.round(grossEarnings * 100) / 100,
-    totalDeductions: Math.round(totalDeductions * 100) / 100,
-    netPay: Math.round(netPay * 100) / 100,
-    adjustedCTC: Math.round(adjustedCTC * 100) / 100,
+    grossEarnings: Math.round(grossEarnings),
+    totalDeductions: Math.round(totalDeductions),
+    netPay,
+    adjustedCTC: roundedAdjustedCTC,
   };
 };
 
@@ -224,18 +270,21 @@ const payslipService = {
 
   previewPayslip: async (data) => {
     const { employeeId, month, year, daysWorked, totalDays, manualOverrides, additionalEarnings } = data;
+    const periodEnd = new Date(Date.UTC(Number(year), Number(month), 0, 23, 59, 59, 999));
 
     const salaryConfig = await SalaryConfig.findOne({ 
       employeeId, 
-      isActive: true,
-      effectiveFrom: { $lte: new Date(year, month - 1, totalDays || 30) }
-    }).populate('items.masterId');
+      effectiveFrom: { $lte: periodEnd }
+    })
+      .sort({ effectiveFrom: -1, createdAt: -1 })
+      .populate('items.masterId');
 
     if (!salaryConfig) {
       throw new NotFoundError('No active salary configuration found for this employee');
     }
 
-    return calculatePayslipComponents(salaryConfig, totalDays, daysWorked, manualOverrides, additionalEarnings);
+    const resolvedConfig = resolveSalaryConfigMastersForDate(salaryConfig, periodEnd);
+    return calculatePayslipComponents(resolvedConfig, totalDays, daysWorked, manualOverrides, additionalEarnings);
   },
 
   generatePayslip: async (data) => {
@@ -247,18 +296,21 @@ const payslipService = {
       throw new ConflictError('Payslip already exists for this month and year');
     }
 
-    // Get active salary config
+    // Resolve the salary config effective for this month/year (supports historical & scheduled future revisions)
+    const periodEnd = new Date(Date.UTC(Number(year), Number(month), 0, 23, 59, 59, 999));
     const salaryConfig = await SalaryConfig.findOne({ 
       employeeId, 
-      isActive: true,
-      effectiveFrom: { $lte: new Date(year, month - 1, totalDays) }
-    }).populate('items.masterId');
+      effectiveFrom: { $lte: periodEnd }
+    })
+      .sort({ effectiveFrom: -1, createdAt: -1 })
+      .populate('items.masterId');
 
     if (!salaryConfig) {
       throw new NotFoundError('No active salary configuration found for this employee');
     }
 
-    const { items, grossEarnings, totalDeductions, netPay, adjustedCTC } = calculatePayslipComponents(salaryConfig, totalDays, daysWorked, manualOverrides, additionalEarnings);
+    const resolvedConfig = resolveSalaryConfigMastersForDate(salaryConfig, periodEnd);
+    const { items, grossEarnings, totalDeductions, netPay, adjustedCTC } = calculatePayslipComponents(resolvedConfig, totalDays, daysWorked, manualOverrides, additionalEarnings);
 
     const payslip = await Payslip.create({
       employeeId,
@@ -333,7 +385,28 @@ const payslipService = {
     return true;
   },
 
+  generatePayslipPdfBuffer: async (id) => {
+    const payslip = await Payslip.findById(id)
+      .populate('employeeId')
+      .populate('salaryConfigId')
+      .lean();
+    if (!payslip) {
+      throw new NotFoundError('Payslip not found');
+    }
+
+    const user = payslip.employeeId || {};
+    let officeLocation = null;
+    if (user?.employment?.location) {
+      const OfficeLocation = require('../models/OfficeLocation');
+      officeLocation = await OfficeLocation.findOne({ name: user.employment.location }).lean();
+    }
+
+    const pdfBuffer = await generatePayslipPDF(payslip, user, officeLocation);
+    return { pdfBuffer, payslip, user };
+  },
+
   calculatePayslipComponents,
+  resolveSalaryConfigMastersForDate,
 };
 
 module.exports = payslipService;

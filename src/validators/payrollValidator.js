@@ -18,6 +18,7 @@ const payrollValidator = {
     isTaxable: Joi.boolean().default(false),
     isActive: Joi.boolean().default(true),
     displayOrder: Joi.number().default(0),
+    effectiveFrom: Joi.date().optional(),
   }),
 
   updateMasterSchema: Joi.object({
@@ -36,6 +37,8 @@ const payrollValidator = {
     isTaxable: Joi.boolean(),
     isActive: Joi.boolean(),
     displayOrder: Joi.number(),
+    effectiveFrom: Joi.date().optional(),
+    saveAsRevision: Joi.boolean().optional(),
   }),
 
   // Salary Config

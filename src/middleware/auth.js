@@ -53,39 +53,26 @@ const authenticate = async (req, res, next) => {
     req.user = user;
     req.sessionId = decoded.sessionId;
 
-    // Enforcement: Check for incomplete shifts (missing logouts from previous days)
+    // Enforcement: Check for incomplete shifts (exceeding configured logout threshold)
     // Avoid blocking specific exempt paths
     const exemptPaths = ['/correct-logout', '/check-correction', '/status', '/logout', '/attendance/status', '/auth/me'];
     const isExempt = exemptPaths.some(p => req.originalUrl.includes(p));
 
     if (!isExempt) {
-      const Attendance = require('../models/Attendance');
-      const moment = require('moment');
-      const today = moment.utc().startOf('day').toDate();
+      const attendanceService = require('../services/attendanceService');
+      const incompleteStatus = await attendanceService.getIncompleteShiftStatus(user._id);
 
-      const incompleteAttendance = await Attendance.findOne({
-        employeeId: user._id,
-        date: { $lt: today },
-        $or: [
-          { 'sessions.checkOut.time': { $exists: false } },
-          { checkOut: { $exists: false } }
-        ]
-      }).lean();
-
-      if (incompleteAttendance) {
-        const lastSession = incompleteAttendance.sessions[incompleteAttendance.sessions.length - 1];
-        if (lastSession && (!lastSession.checkOut || !lastSession.checkOut.time)) {
-          return res.status(403).json({
-            success: false,
-            requiresLogoutCorrection: true,
-            data: {
-              shiftId: incompleteAttendance._id,
-              loginTime: lastSession.checkIn.time,
-              shiftDate: moment(incompleteAttendance.date).format('YYYY-MM-DD')
-            },
-            message: 'Please correct your previous incomplete shift logout before proceeding.'
-          });
-        }
+      if (incompleteStatus.requiresLogoutCorrection) {
+        return res.status(403).json({
+          success: false,
+          requiresLogoutCorrection: true,
+          data: {
+            shiftId: incompleteStatus.shiftId,
+            loginTime: incompleteStatus.loginTime,
+            shiftDate: incompleteStatus.shiftDate
+          },
+          message: 'Please correct your previous incomplete shift logout before proceeding.'
+        });
       }
     }
 

@@ -124,6 +124,26 @@ const payslipController = {
       next(error);
     }
   },
+
+  downloadPayslipPDF: async (req, res, next) => {
+    try {
+      const { pdfBuffer, payslip, user } = await payslipService.generatePayslipPdfBuffer(req.params.id);
+      if (!isAdminOrHR(req.user) && payslip.status === 'DRAFT') {
+        throw new NotFoundError('Payslip not found');
+      }
+
+      const empName = `${user?.personalInfo?.firstName || 'Employee'}_${user?.personalInfo?.lastName || ''}`
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '_');
+      const filename = `Payslip_${empName}_${payslip.month}_${payslip.year}.pdf`;
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(pdfBuffer);
+    } catch (error) {
+      next(error);
+    }
+  },
 };
 
 module.exports = payslipController;

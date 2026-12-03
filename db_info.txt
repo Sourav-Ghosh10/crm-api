@@ -1,1 +1,1 @@
-Host: ac-shfpi4o-shard-00-02.btuerg6.mongodb.net, DB: codecit-hrm
+Host: ac-shfpi4o-shard-00-01.btuerg6.mongodb.net, DB: codecit-hrm

@@ -39,6 +39,7 @@ const ATTENDANCE_STATUS = {
   ON_LEAVE: 'on-leave',
   HOLIDAY: 'holiday',
   WEEKEND: 'weekend',
+  CLIENT_VISIT: 'client-visit',
 };
 
 // Reimbursement Status

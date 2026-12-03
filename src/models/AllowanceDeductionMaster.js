@@ -1,5 +1,32 @@
 const mongoose = require('mongoose');
 
+const masterRevisionSchema = new mongoose.Schema(
+  {
+    effectiveFrom: { type: Date, required: true },
+    calculationType: {
+      type: String,
+      enum: ['FIXED', 'PERCENTAGE', 'SLAB'],
+      default: 'FIXED',
+    },
+    value: { type: Number, required: true, min: 0 },
+    percentageOf: {
+      type: String,
+      enum: ['CTC', 'BASIC', 'GROSS'],
+      default: 'CTC',
+    },
+    slabs: [
+      {
+        minAmount: { type: Number, required: true },
+        maxAmount: { type: Number },
+        fixedAmount: { type: Number, required: true },
+      },
+    ],
+    isBalancing: { type: Boolean, default: false },
+    isTaxable: { type: Boolean, default: false },
+  },
+  { timestamps: true }
+);
+
 const masterSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -35,6 +62,8 @@ const masterSchema = new mongoose.Schema(
     isTaxable: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true, index: true },
     displayOrder: { type: Number, default: 0 },
+    effectiveFrom: { type: Date, default: Date.now },
+    revisions: [masterRevisionSchema],
   },
   { timestamps: true }
 );

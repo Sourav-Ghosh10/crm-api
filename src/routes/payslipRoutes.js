@@ -156,6 +156,7 @@ router.post('/generate', validate(generatePayslipSchema), payslipController.gene
  *       200:
  *         description: Payslip deleted
  */
+router.get('/:id/pdf', validate(idParamSchema, 'params'), payslipController.downloadPayslipPDF);
 router.get('/:id', validate(idParamSchema, 'params'), payslipController.getPayslipById);
 router.delete('/:id', validate(idParamSchema, 'params'), payslipController.deletePayslip);
 

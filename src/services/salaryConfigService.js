@@ -1,5 +1,5 @@
 const SalaryConfig = require('../models/SalaryConfig');
-const { NotFoundError } = require('../utils/errors');
+const { NotFoundError, BadRequestError } = require('../utils/errors');
 const logger = require('../utils/logger');
 
 const salaryConfigService = {
@@ -15,7 +15,7 @@ const salaryConfigService = {
       SalaryConfig.find(query)
         .populate('employeeId', 'personalInfo employment')
         .populate('items.masterId')
-        .sort({ effectiveFrom: -1 })
+        .sort({ effectiveFrom: -1, createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),
@@ -45,9 +45,9 @@ const salaryConfigService = {
   },
 
   previewConfig: async (data) => {
-    const { monthlyCTC, items } = data;
+    const { monthlyCTC, items, effectiveFrom } = data;
     const AllowanceDeductionMaster = require('../models/AllowanceDeductionMaster');
-    const { calculatePayslipComponents } = require('./payslipService');
+    const { calculatePayslipComponents, resolveSalaryConfigMastersForDate } = require('./payslipService');
     
     // Fetch all referenced masters
     const masterIds = (items || []).map(i => i.masterId);
@@ -66,11 +66,28 @@ const salaryConfigService = {
       })).filter(i => i.masterId) // filter out if master not found
     };
 
+    const targetDate = effectiveFrom ? new Date(`${String(effectiveFrom).slice(0, 10)}T23:59:59.999Z`) : new Date();
+    const resolvedConfig = resolveSalaryConfigMastersForDate(tempConfig, targetDate);
+
     // calculatePayslipComponents(salaryConfig, totalDays, daysWorked, manualOverrides)
-    return calculatePayslipComponents(tempConfig, 30, 30, {});
+    return calculatePayslipComponents(resolvedConfig, 30, 30, {});
   },
 
   createConfig: async (data) => {
+    const latestConfig = await SalaryConfig.findOne({ employeeId: data.employeeId })
+      .sort({ effectiveFrom: -1, createdAt: -1 })
+      .lean();
+
+    if (latestConfig && data.effectiveFrom) {
+      const newEffDay = new Date(data.effectiveFrom).toISOString().slice(0, 10);
+      const prevEffDay = new Date(latestConfig.effectiveFrom).toISOString().slice(0, 10);
+      if (newEffDay <= prevEffDay) {
+        throw new BadRequestError(
+          `New salary revision Effective From date (${newEffDay}) must be after the previous effective date (${prevEffDay}).`
+        );
+      }
+    }
+
     // If setting a new config as active, deactivate previous active configs for same employee
     if (data.isActive) {
       await SalaryConfig.updateMany(

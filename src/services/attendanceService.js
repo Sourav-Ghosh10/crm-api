@@ -3,6 +3,7 @@ const Schedule = require('../models/Schedule');
 const Holiday = require('../models/Holiday');
 const User = require('../models/User');
 const Leave = require('../models/Leave');
+const SystemSettings = require('../models/SystemSettings');
 const { ATTENDANCE_STATUS } = require('../config/constants');
 const { BadRequestError, NotFoundError } = require('../utils/errors');
 const moment = require('moment-timezone');
@@ -27,6 +28,62 @@ const isLocationRestricted = (user) => {
         !user.allowedLocations.includes('all') &&
         !user.allowedLocations.includes('*')
     );
+};
+
+const DEFAULT_LOGOUT_HOURS = 12;
+
+const getLogoutThresholdHours = async () => {
+    try {
+        const setting = await SystemSettings.findOne({ key: 'shift_auto_logout_hours' }).lean();
+        const parsed = Number(setting?.value);
+        if (Number.isFinite(parsed) && parsed > 0) {
+            return parsed;
+        }
+    } catch (err) {
+        logger.error('Failed to fetch shift_auto_logout_hours setting: ' + err.message);
+    }
+    return DEFAULT_LOGOUT_HOURS;
+};
+
+/**
+ * Finds the latest attendance record with an unclosed (open) session and evaluates
+ * whether it is still an active shift or has exceeded the configured logout threshold.
+ */
+const getOpenShiftState = async (userId, timezone, now = getRealTime()) => {
+    const openRecord = await Attendance.findOne({
+        employeeId: userId,
+        'sessions.0': { $exists: true },
+        $or: [
+            { 'sessions.checkOut.time': { $exists: false } },
+            { checkOut: { $exists: false } }
+        ]
+    }).sort({ date: -1 });
+
+    if (!openRecord || !openRecord.sessions || openRecord.sessions.length === 0) {
+        return { openRecord: null, lastSession: null, isActive: false, isExpired: false, shiftDate: null };
+    }
+
+    const lastSession = openRecord.sessions[openRecord.sessions.length - 1];
+    if (!lastSession || (lastSession.checkOut && lastSession.checkOut.time)) {
+        return { openRecord: null, lastSession: null, isActive: false, isExpired: false, shiftDate: null };
+    }
+
+    const thresholdHours = await getLogoutThresholdHours();
+    const thresholdMs = thresholdHours * 60 * 60 * 1000;
+    const checkInTimeMs = new Date(lastSession.checkIn.time).getTime();
+    const elapsedMs = now.getTime() - checkInTimeMs;
+    const isExpired = elapsedMs >= thresholdMs;
+
+    const shiftDate = moment.utc(openRecord.date).format('YYYY-MM-DD');
+
+    return {
+        openRecord,
+        lastSession,
+        isActive: !isExpired,
+        isExpired,
+        shiftDate,
+        thresholdHours
+    };
 };
 
 // Shared Helper: Format duration in MS to "1H 2M 2S"
@@ -293,6 +350,12 @@ const attendanceService = {
             if (lastSession && (!lastSession.checkOut || !lastSession.checkOut.time)) {
                 throw new BadRequestError(`DEBUG_ERR: User ${userId} already has open session in record ${attendance._id} (date ${attendance.date.toISOString()})`);
             }
+        } else {
+            // Check if there is an active overnight shift from a previous day
+            const openState = await getOpenShiftState(userId, timezone, now);
+            if (openState.isActive) {
+                throw new BadRequestError('You already have an active shift from your previous check-in. Please clock out first.');
+            }
         }
 
         // 3. Check Schedule
@@ -419,10 +482,20 @@ const attendanceService = {
         const todayStr = moment(now).tz(timezone).format('YYYY-MM-DD');
         const today = moment.utc(todayStr).toDate();
         
-        const attendance = await Attendance.findOne({
+        let attendance = await Attendance.findOne({
             employeeId: userId,
             date: today,
         });
+
+        // Fallback to active open overnight shift from previous day if today has no open session
+        const todayLastSession = attendance?.sessions?.[attendance.sessions.length - 1];
+        const hasTodayOpenSession = !!(todayLastSession && (!todayLastSession.checkOut || !todayLastSession.checkOut.time));
+        if (!attendance || !hasTodayOpenSession) {
+            const openState = await getOpenShiftState(userId, timezone, now);
+            if (openState.openRecord) {
+                attendance = openState.openRecord;
+            }
+        }
 
         if (!attendance) {
             throw new BadRequestError('No attendance record found for today. Please clock in first.');
@@ -465,11 +538,19 @@ const attendanceService = {
             address: address || undefined,
         };
 
-        // Check for early leave based on schedule
-        const schedule = await Schedule.findOne({ employeeId: userId, date: today });
-        if (schedule && schedule.shiftType !== 'off' && schedule.endTime && schedule.endTime.length > sessionIndex) {
+        // Check for early leave based on schedule (using the attendance record's shift date)
+        const schedule = await Schedule.findOne({ employeeId: userId, date: attendance.date });
+        if (schedule && schedule.shiftType !== 'off' && schedule.startTime && schedule.endTime && schedule.endTime.length > sessionIndex) {
+            const shiftDateStr = moment.utc(attendance.date).format('YYYY-MM-DD');
+            const shiftStartTimeStr = schedule.startTime[sessionIndex];
             const shiftEndTimeStr = schedule.endTime[sessionIndex];
-            const shiftEnd = moment.tz(`${moment(today).format('YYYY-MM-DD')} ${shiftEndTimeStr}`, 'YYYY-MM-DD HH:mm', timezone);
+            const shiftStart = shiftStartTimeStr
+                ? moment.tz(`${shiftDateStr} ${shiftStartTimeStr}`, 'YYYY-MM-DD HH:mm', timezone)
+                : null;
+            const shiftEnd = moment.tz(`${shiftDateStr} ${shiftEndTimeStr}`, 'YYYY-MM-DD HH:mm', timezone);
+            if (shiftStart && shiftEnd.isSameOrBefore(shiftStart)) {
+                shiftEnd.add(1, 'day');
+            }
             if (moment(now).tz(timezone).isBefore(shiftEnd)) {
                 lastSession.isEarlyLeave = true;
             }
@@ -527,7 +608,15 @@ const attendanceService = {
         const timezone = user?.employment?.timezone || 'Asia/Kolkata';
         const todayStr = moment(now).tz(timezone).format('YYYY-MM-DD');
         const today = moment.utc(todayStr).toDate();
-        const attendance = await Attendance.findOne({ employeeId: userId, date: today });
+        let attendance = await Attendance.findOne({ employeeId: userId, date: today });
+
+        const todayLastSession = attendance?.sessions?.[attendance.sessions.length - 1];
+        if (!attendance || !todayLastSession || (todayLastSession.checkOut && todayLastSession.checkOut.time)) {
+            const openState = await getOpenShiftState(userId, timezone, now);
+            if (openState.openRecord) {
+                attendance = openState.openRecord;
+            }
+        }
 
         if (!attendance) throw new BadRequestError('Not clocked in');
 
@@ -564,7 +653,14 @@ const attendanceService = {
         const timezone = user?.employment?.timezone || 'Asia/Kolkata';
         const todayStr = moment(now).tz(timezone).format('YYYY-MM-DD');
         const today = moment.utc(todayStr).toDate();
-        const attendance = await Attendance.findOne({ employeeId: userId, date: today });
+        let attendance = await Attendance.findOne({ employeeId: userId, date: today });
+
+        if (!attendance || !attendance.breaks?.some(b => !b.endTime)) {
+            const openState = await getOpenShiftState(userId, timezone, now);
+            if (openState.openRecord) {
+                attendance = openState.openRecord;
+            }
+        }
 
         if (!attendance) throw new BadRequestError('Not clocked in');
 
@@ -638,9 +734,10 @@ const attendanceService = {
                 for (let i = 0; i < len; i++) {
                     const start = moment.tz(s.startTime[i], 'HH:mm', timezone);
                     const end = moment.tz(s.endTime[i], 'HH:mm', timezone);
-                    if (end.isAfter(start)) {
-                        monthlyTargetHours += end.diff(start, 'hours', true);
+                    if (!end.isAfter(start)) {
+                        end.add(1, 'day');
                     }
+                    monthlyTargetHours += end.diff(start, 'hours', true);
                 }
             }
         });
@@ -681,32 +778,32 @@ const attendanceService = {
             monthlyAttendancePercentage
         };
 
-        // Check for incomplete shifts (from previous days)
-        const incompleteAttendance = await Attendance.findOne({
-            employeeId: userId,
-            date: { $lt: today },
-            $or: [
-                { 'sessions.checkOut.time': { $exists: false } },
-                { checkOut: { $exists: false } }
-            ]
-        }).sort({ date: -1 }).lean();
+        // Check open shift state (supports active overnight shifts & configurable logout threshold)
+        const openState = await getOpenShiftState(userId, timezone, now);
 
         let logoutCorrectionData = null;
-        if (incompleteAttendance) {
-            const lastSession = incompleteAttendance.sessions[incompleteAttendance.sessions.length - 1];
-            if (lastSession && (!lastSession.checkOut || !lastSession.checkOut.time)) {
-                logoutCorrectionData = {
-                    requiresLogoutCorrection: true,
-                    incompleteShift: {
-                        shiftId: incompleteAttendance._id,
-                        loginTime: lastSession.checkIn.time,
-                        shiftDate: moment(incompleteAttendance.date).tz(timezone).format('YYYY-MM-DD')
-                    }
-                };
-            }
+        if (openState.isExpired && openState.openRecord && openState.lastSession) {
+            logoutCorrectionData = {
+                requiresLogoutCorrection: true,
+                incompleteShift: {
+                    shiftId: openState.openRecord._id,
+                    loginTime: openState.lastSession.checkIn.time,
+                    shiftDate: openState.shiftDate
+                }
+            };
         }
 
-        if (!attendance) {
+        // If today has no open session, but there is an active overnight shift from an earlier day, show it as the active session
+        let activeAttendance = attendance;
+        const todayLastSession = attendance?.sessions?.[attendance.sessions.length - 1];
+        const hasTodayOpenSession = !!(todayLastSession && (!todayLastSession.checkOut || !todayLastSession.checkOut.time));
+        if (!hasTodayOpenSession && openState.isActive && openState.openRecord) {
+            activeAttendance = await Attendance.findById(openState.openRecord._id)
+                .populate('breaks.breakType')
+                .lean();
+        }
+
+        if (!activeAttendance) {
             return {
                 isClockedIn: false,
                 isOnBreak: false,
@@ -721,7 +818,7 @@ const attendanceService = {
             };
         }
 
-        const enriched = enrichAttendanceRecord(attendance, timezone);
+        const enriched = enrichAttendanceRecord(activeAttendance, timezone);
         const lastSession = enriched.sessions[enriched.sessions.length - 1];
         const lastBreak = enriched.breaks[enriched.breaks.length - 1];
         const isClockedIn = !!(lastSession && (!lastSession.checkOut || !lastSession.checkOut.time));
@@ -1215,33 +1312,23 @@ const attendanceService = {
         return enriched;
     },
 
+    getOpenShiftState,
+
     getIncompleteShiftStatus: async (userId) => {
         const now = getRealTime();
         const user = await User.findById(userId).select('employment.timezone').lean();
         const timezone = user?.employment?.timezone || 'Asia/Kolkata';
-        
-        const todayStr = moment(now).tz(timezone).format('YYYY-MM-DD');
-        const today = moment.utc(todayStr).toDate();
-        const incompleteAttendance = await Attendance.findOne({
-            employeeId: userId,
-            date: { $lt: today },
-            $or: [
-                { 'sessions.checkOut.time': { $exists: false } },
-                { checkOut: { $exists: false } }
-            ]
-        }).sort({ date: -1 }).lean();
 
-        if (incompleteAttendance) {
-            const lastSession = incompleteAttendance.sessions[incompleteAttendance.sessions.length - 1];
-            if (lastSession && (!lastSession.checkOut || !lastSession.checkOut.time)) {
-                return {
-                    requiresLogoutCorrection: true,
-                    shiftId: incompleteAttendance._id,
-                    loginTime: lastSession.checkIn.time,
-                    shiftDate: moment(incompleteAttendance.date).tz(timezone).format('YYYY-MM-DD'),
-                    timestamp: getRealTime()
-                };
-            }
+        const openState = await getOpenShiftState(userId, timezone, now);
+
+        if (openState.isExpired && openState.openRecord && openState.lastSession) {
+            return {
+                requiresLogoutCorrection: true,
+                shiftId: openState.openRecord._id,
+                loginTime: openState.lastSession.checkIn.time,
+                shiftDate: openState.shiftDate,
+                timestamp: getRealTime()
+            };
         }
 
         return { requiresLogoutCorrection: false };

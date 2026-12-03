@@ -113,6 +113,7 @@ const generateMonthlyPivotExcel = async (startDate, endDate, filterDept, filterD
             if (s === 'present') return 'P';
             if (s === 'absent')  return 'A';
             if (s === 'on-leave' || s === 'on_leave') return 'OL';
+            if (s === 'client-visit' || s === 'client_visit') return 'CV';
             if (s === 'holiday') return 'H';
             if (s === 'weekend') return 'W';
             return 'P'; // fallback for unknown present-like status

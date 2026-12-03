@@ -25,7 +25,7 @@ const attendanceQuerySchema = Joi.object({
   userId: objectIdSchema,
   startDate: Joi.date().iso(),
   endDate: Joi.date().iso().min(Joi.ref('startDate')),
-  status: Joi.string().valid('present', 'absent', 'half-day', 'on-leave', 'holiday', 'weekend', 'Late'),
+  status: Joi.string().valid('present', 'absent', 'half-day', 'on-leave', 'holiday', 'weekend', 'client-visit', 'Late'),
   search: Joi.string().max(100),
   department: Joi.string().max(100),
   designation: Joi.string().max(100),
@@ -54,7 +54,7 @@ const manualUpdateSchema = Joi.object({
   date: Joi.string().required(),
   checkInTime: Joi.date().iso().allow(null, '').optional(),
   checkOutTime: Joi.date().iso().allow(null, '').optional(),
-  status: Joi.string().valid('present', 'absent', 'half-day', 'on-leave', 'holiday', 'weekend', 'Late', 'late').optional(),
+  status: Joi.string().valid('present', 'absent', 'half-day', 'on-leave', 'holiday', 'weekend', 'client-visit', 'Late', 'late').optional(),
   remarks: Joi.string().allow('', null).max(500).optional(),
   clearPunches: Joi.boolean().optional(),
 });
