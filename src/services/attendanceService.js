@@ -938,7 +938,14 @@ const attendanceService = {
                 holidayCount++;
             } else if (attendanceMap[dateStr]) {
                 const rec = attendanceMap[dateStr];
-                if (rec.status === 'absent' || (!rec.totalHours && !rec.sessions?.length)) {
+                const recStatus = String(rec.status || '').toLowerCase();
+                if (recStatus === 'client-visit') {
+                    status = 'client_visit';
+                    label = rec.totalDurationString
+                        ? `Client Visit (${rec.totalDurationString})`
+                        : 'Client Visit';
+                    presentCount++;
+                } else if (recStatus === 'absent' || (!rec.totalHours && !rec.sessions?.length)) {
                     status = 'absent';
                     label = 'Absent';
                     absentCount++;
