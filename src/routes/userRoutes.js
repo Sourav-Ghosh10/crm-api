@@ -157,8 +157,11 @@ router.post('/adjust-timezone-hours', validate(adjustTimezoneHoursSchema), userC
  *       200:
  *         description: User deactivated
  */
+const { avatarUpload } = require('../middleware/upload');
+
 router.get('/:id', validate(idParamSchema, 'params'), userController.getUserById);
 router.put('/:id', validate(idParamSchema, 'params'), validate(updateUserSchema), userController.updateUser);
+router.post('/:id/avatar', validate(idParamSchema, 'params'), avatarUpload.single('avatar'), userController.uploadAvatar);
 router.put('/:id/change-password', validate(idParamSchema, 'params'), validate(changePasswordSchema), userController.changePassword);
 router.delete('/:id', validate(idParamSchema, 'params'), validate(statusToggleSchema, 'query'), userController.deleteUser);
 

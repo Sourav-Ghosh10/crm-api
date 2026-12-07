@@ -13,8 +13,12 @@ const swaggerSpec = require('./config/swagger');
 
 const app = express();
 
-// Security Headers
-app.use(helmet());
+// Security Headers (allow cross-origin resource loading for uploaded images/assets)
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
 
 // CORS
 const allowedOrigins = process.env.ALLOWED_ORIGINS 

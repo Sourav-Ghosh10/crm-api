@@ -133,6 +133,64 @@ const userController = {
       next(error);
     }
   },
+
+  uploadAvatar: async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const isSelf = req.user && String(req.user._id) === String(id);
+      const isAdminUser = Boolean(req.user?.isAdmin);
+      if (!isSelf && !isAdminUser) {
+        return res.status(403).json({
+          success: false,
+          message: 'You are not authorized to update this profile image.',
+        });
+      }
+
+      if (!req.file) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please select an image file to upload.',
+        });
+      }
+
+      const User = require('../models/User');
+      const existingUser = await User.findById(id).select('personalInfo.avatar').lean();
+      if (!existingUser) {
+        return res.status(404).json({
+          success: false,
+          message: 'User not found.',
+        });
+      }
+
+      const avatarPath = `/uploads/avatars/${req.file.filename}`;
+      const updatedUser = await User.findByIdAndUpdate(
+        id,
+        { $set: { 'personalInfo.avatar': avatarPath } },
+        { new: true }
+      )
+        .select('-passwordHash')
+        .lean();
+
+      // Remove previous local avatar file if it exists
+      const oldAvatar = existingUser.personalInfo?.avatar;
+      if (oldAvatar && oldAvatar.startsWith('/uploads/avatars/')) {
+        const fs = require('fs');
+        const path = require('path');
+        const oldFilePath = path.join(__dirname, '../..', oldAvatar);
+        if (fs.existsSync(oldFilePath)) {
+          fs.unlink(oldFilePath, () => {});
+        }
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'Profile image updated successfully',
+        data: updatedUser,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
 };
 
 module.exports = userController;

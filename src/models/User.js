@@ -50,6 +50,11 @@ const userSchema = new mongoose.Schema(
         type: String,
         trim: true,
       },
+      avatar: {
+        type: String,
+        trim: true,
+        default: '',
+      },
       dateOfBirth: Date,
       address: {
         street: String,
