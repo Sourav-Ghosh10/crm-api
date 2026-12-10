@@ -146,7 +146,7 @@ const userController = {
         });
       }
 
-      if (!req.file) {
+      if (!req.file || !req.file.buffer) {
         return res.status(400).json({
           success: false,
           message: 'Please select an image file to upload.',
@@ -162,10 +162,12 @@ const userController = {
         });
       }
 
-      const avatarPath = `/uploads/avatars/${req.file.filename}`;
+      // Store avatar as a persistent Base64 Data URL in MongoDB so it survives server redeploys
+      const mimeType = req.file.mimetype || 'image/jpeg';
+      const avatarDataUrl = `data:${mimeType};base64,${req.file.buffer.toString('base64')}`;
       const updatedUser = await User.findByIdAndUpdate(
         id,
-        { $set: { 'personalInfo.avatar': avatarPath } },
+        { $set: { 'personalInfo.avatar': avatarDataUrl } },
         { new: true }
       )
         .select('-passwordHash')

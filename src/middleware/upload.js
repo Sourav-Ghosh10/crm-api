@@ -62,7 +62,7 @@ const avatarFileFilter = (req, file, cb) => {
 };
 
 const avatarUpload = multer({
-  storage: avatarStorage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
   fileFilter: avatarFileFilter,
 });
