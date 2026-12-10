@@ -6,6 +6,7 @@ const {
     createUserSchema,
     updateUserSchema,
     idParamSchema,
+    documentIdParamSchema,
     userQuerySchema,
     statusToggleSchema,
     changePasswordSchema,
@@ -157,11 +158,17 @@ router.post('/adjust-timezone-hours', validate(adjustTimezoneHoursSchema), userC
  *       200:
  *         description: User deactivated
  */
-const { avatarUpload } = require('../middleware/upload');
+const { avatarUpload, documentUpload } = require('../middleware/upload');
+const userDocumentController = require('../controllers/userDocumentController');
 
 router.get('/:id', validate(idParamSchema, 'params'), userController.getUserById);
 router.put('/:id', validate(idParamSchema, 'params'), validate(updateUserSchema), userController.updateUser);
 router.post('/:id/avatar', validate(idParamSchema, 'params'), avatarUpload.single('avatar'), userController.uploadAvatar);
+router.delete('/:id/avatar', validate(idParamSchema, 'params'), userController.deleteAvatar);
+router.get('/:id/documents', validate(idParamSchema, 'params'), userDocumentController.listDocuments);
+router.post('/:id/documents', validate(idParamSchema, 'params'), documentUpload.single('document'), userDocumentController.uploadDocument);
+router.get('/:id/documents/:docId/download', validate(documentIdParamSchema, 'params'), userDocumentController.downloadDocument);
+router.delete('/:id/documents/:docId', validate(documentIdParamSchema, 'params'), userDocumentController.deleteDocument);
 router.put('/:id/change-password', validate(idParamSchema, 'params'), validate(changePasswordSchema), userController.changePassword);
 router.delete('/:id', validate(idParamSchema, 'params'), validate(statusToggleSchema, 'query'), userController.deleteUser);
 

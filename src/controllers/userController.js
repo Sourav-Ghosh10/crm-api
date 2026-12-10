@@ -193,6 +193,55 @@ const userController = {
       next(error);
     }
   },
+
+  deleteAvatar: async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const isSelf = req.user && String(req.user._id) === String(id);
+      const isAdminUser = Boolean(req.user?.isAdmin);
+      if (!isSelf && !isAdminUser) {
+        return res.status(403).json({
+          success: false,
+          message: 'You are not authorized to remove this profile image.',
+        });
+      }
+
+      const User = require('../models/User');
+      const existingUser = await User.findById(id).select('personalInfo.avatar').lean();
+      if (!existingUser) {
+        return res.status(404).json({
+          success: false,
+          message: 'User not found.',
+        });
+      }
+
+      const updatedUser = await User.findByIdAndUpdate(
+        id,
+        { $set: { 'personalInfo.avatar': '' } },
+        { new: true }
+      )
+        .select('-passwordHash')
+        .lean();
+
+      const oldAvatar = existingUser.personalInfo?.avatar;
+      if (oldAvatar && oldAvatar.startsWith('/uploads/avatars/')) {
+        const fs = require('fs');
+        const path = require('path');
+        const oldFilePath = path.join(__dirname, '../..', oldAvatar);
+        if (fs.existsSync(oldFilePath)) {
+          fs.unlink(oldFilePath, () => {});
+        }
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'Profile image removed successfully',
+        data: updatedUser,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
 };
 
 module.exports = userController;

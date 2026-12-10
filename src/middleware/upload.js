@@ -67,6 +67,23 @@ const avatarUpload = multer({
   fileFilter: avatarFileFilter,
 });
 
+const documentFileFilter = (req, file, cb) => {
+  const allowed = /jpeg|jpg|png|gif|webp|pdf|doc|docx|xls|xlsx|txt|csv|zip/;
+  const ext = path.extname(file.originalname).toLowerCase().replace('.', '');
+  if (allowed.test(ext)) {
+    cb(null, true);
+  } else {
+    cb(new Error(`File type .${ext} is not allowed for user documents`), false);
+  }
+};
+
+const documentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit
+  fileFilter: documentFileFilter,
+});
+
 upload.avatarUpload = avatarUpload;
+upload.documentUpload = documentUpload;
 
 module.exports = upload;
