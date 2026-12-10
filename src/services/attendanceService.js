@@ -718,7 +718,8 @@ const attendanceService = {
             }).lean(),
             Attendance.countDocuments({
                 employeeId: userId,
-                date: { $gte: monthStart, $lte: today }
+                date: { $gte: monthStart, $lte: today },
+                status: { $in: ['present', 'half-day', 'client-visit', 'late'] }
             })
         ]);
 
@@ -766,7 +767,7 @@ const attendanceService = {
         }
 
         const monthlyAttendancePercentage = expectedWorkDaysSoFar > 0
-            ? Number(((monthlyAttendanceCount / expectedWorkDaysSoFar) * 100).toFixed(2))
+            ? Math.min(100, Number(((monthlyAttendanceCount / expectedWorkDaysSoFar) * 100).toFixed(2)))
             : 0;
 
         const monthlyOffStats = {
