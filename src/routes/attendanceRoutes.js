@@ -178,6 +178,28 @@ router.post('/break-resume', attendanceController.resumeWork);
  *         description: Attendance status
  */
 router.get('/status', attendanceController.getAttendanceStatus);
+
+/**
+ * @swagger
+ * /api/attendance/my-month-summary:
+ *   get:
+ *     summary: Get monthly attendance summary for authenticated user
+ *     tags: [Attendance]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: month
+ *         schema:
+ *           type: integer
+ *       - in: query
+ *         name: year
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Monthly attendance summary
+ */
 router.get('/my-month-summary', attendanceController.getMyMonthSummary);
 
 /**
@@ -314,6 +336,30 @@ router.post(
     attendanceController.manualAttendanceUpdate
 );
 
+/**
+ * @swagger
+ * /api/attendance/{date}/{userId}:
+ *   get:
+ *     summary: Get daily attendance timeline for a specific date and user
+ *     tags: [Attendance]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: date
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: Date in YYYY-MM-DD format
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Daily attendance timeline
+ */
 router.get('/:date/:userId', validate(require('../validators/attendanceValidator').dailyTimelineSchema, 'params'), attendanceController.getDailyTimeline);
 
 router.get('/:id', validate(require('../validators/userValidator').idParamSchema, 'params'), attendanceController.getAttendanceById);

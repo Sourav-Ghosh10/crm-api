@@ -85,6 +85,32 @@ router.use(authenticate);
  */
 router.get('/', salaryConfigController.getConfigs);
 router.post('/', validate(createSalaryConfigSchema), salaryConfigController.createConfig);
+
+/**
+ * @swagger
+ * /api/payroll/salary-configs/preview:
+ *   post:
+ *     summary: Preview calculated salary breakdown for a CTC
+ *     tags: [Salary Config]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               monthlyCTC:
+ *                 type: number
+ *               items:
+ *                 type: array
+ *                 items:
+ *                   type: object
+ *     responses:
+ *       200:
+ *         description: Calculated salary breakdown preview
+ */
 router.post('/preview', salaryConfigController.previewConfig);
 
 /**

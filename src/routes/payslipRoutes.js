@@ -156,6 +156,24 @@ router.post('/generate', validate(generatePayslipSchema), payslipController.gene
  *       200:
  *         description: Payslip deleted
  */
+/**
+ * @swagger
+ * /api/payroll/payslips/{id}/pdf:
+ *   get:
+ *     summary: Download payslip as PDF
+ *     tags: [Payslips]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Payslip PDF file
+ */
 router.get('/:id/pdf', validate(idParamSchema, 'params'), payslipController.downloadPayslipPDF);
 router.get('/:id', validate(idParamSchema, 'params'), payslipController.getPayslipById);
 router.delete('/:id', validate(idParamSchema, 'params'), payslipController.deletePayslip);
@@ -191,6 +209,25 @@ router.delete('/:id', validate(idParamSchema, 'params'), payslipController.delet
  *         description: Status updated
  */
 router.patch('/:id/status', validate(idParamSchema, 'params'), validate(updatePayslipStatusSchema), payslipController.updateStatus);
+
+/**
+ * @swagger
+ * /api/payroll/payslips/{id}/send-email:
+ *   post:
+ *     summary: Send payslip PDF to employee via email
+ *     tags: [Payslips]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Payslip email sent
+ */
 router.post('/:id/send-email', validate(idParamSchema, 'params'), payslipController.sendPayslipEmail);
 
 module.exports = router;

@@ -70,6 +70,18 @@ router.use(authenticate);
  *       201:
  *         description: Created
  */
+/**
+ * @swagger
+ * /api/leave-types/list:
+ *   get:
+ *     summary: Get simplified list of leave types
+ *     tags: [Leave Settings]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: List of leave types
+ */
 router
     .route('/list')
     .get(catchAsync(leaveTypeController.getAllLeaveTypesList));

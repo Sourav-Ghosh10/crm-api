@@ -218,6 +218,25 @@ router.get(
  *     responses:
  *       200:
  *         description: Request updated
+ *   patch:
+ *     summary: Partially update a reimbursement request
+ *     tags: [Reimbursements]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/ReimbursementUpdate'
+ *     responses:
+ *       200:
+ *         description: Request updated
  *       400:
  *         description: Cannot edit approved or rejected request
  *   delete:

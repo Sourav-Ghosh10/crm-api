@@ -160,6 +160,16 @@ app.get('/api/list-attendance', async (req, res) => {
   });
 });
 
+/**
+ * @swagger
+ * /api:
+ *   get:
+ *     summary: Get API status and metadata
+ *     tags: [System]
+ *     responses:
+ *       200:
+ *         description: API status
+ */
 app.get('/api', (req, res) => {
   const mongoose = require('mongoose');
   res.status(200).json({
