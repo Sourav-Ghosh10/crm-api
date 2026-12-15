@@ -245,6 +245,21 @@ const userService = {
       }
     }
 
+    // 🔹 Handle employeeId update with uniqueness check
+    if (updateData.employeeId !== undefined) {
+      const normalizedEmployeeId = String(updateData.employeeId).trim().toUpperCase();
+      if (normalizedEmployeeId) {
+        const existingEmp = await User.findOne({
+          employeeId: normalizedEmployeeId,
+          _id: { $ne: id },
+        }).select('_id').lean();
+        if (existingEmp) {
+          throw new ConflictError('Employee ID already exists');
+        }
+        updatePayload.employeeId = normalizedEmployeeId;
+      }
+    }
+
     // 🔹 Handle other root-level fields
     const rootFields = [
       'isAdmin',

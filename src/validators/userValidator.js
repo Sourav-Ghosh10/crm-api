@@ -120,7 +120,6 @@ const updateUserSchema = createUserSchema.fork(
 )
   .keys({
     password: Joi.any().forbidden(),
-    employeeId: Joi.any().forbidden(),
   });
 
 const idParamSchema = Joi.object({

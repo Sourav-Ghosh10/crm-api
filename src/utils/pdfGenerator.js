@@ -62,12 +62,21 @@ const generatePayslipPDF = async (payslip, user = {}, officeLocation = null) => 
             .join(', ') + (officeLocation.address.zipCode ? ` - ${officeLocation.address.zipCode}` : '')
         : '';
 
-      // 1. Header Box
-      const headerHeight = 82;
+      // 1. Header Box (dynamic height so multi-line addresses never overlap the subtitle)
+      const addressX = left + 105;
+      const addressWidth = boxWidth - 210;
+      let addressHeight = 0;
+      if (companyAddress) {
+        doc.font('Helvetica').fontSize(8.5);
+        addressHeight = doc.heightOfString(companyAddress, { width: addressWidth, align: 'center' });
+      }
+      const subtitleY = companyAddress ? top + 34 + addressHeight + 6 : top + 40;
+      const headerHeight = Math.max(82, subtitleY - top + 24);
+
       doc.rect(left, top, boxWidth, headerHeight).strokeColor('#000000').lineWidth(0.8).stroke();
 
       if (fs.existsSync(LOGO_PATH)) {
-        doc.image(LOGO_PATH, left + 14, top + 22, { fit: [80, 38] });
+        doc.image(LOGO_PATH, left + 14, top + (headerHeight - 38) / 2, { fit: [80, 38] });
       }
 
       doc.font('Helvetica-Bold').fontSize(15).fillColor('#000000')
@@ -75,11 +84,11 @@ const generatePayslipPDF = async (payslip, user = {}, officeLocation = null) => 
 
       if (companyAddress) {
         doc.font('Helvetica').fontSize(8.5).fillColor('#444444')
-          .text(companyAddress, left + 120, top + 34, { width: boxWidth - 240, align: 'center' });
+          .text(companyAddress, addressX, top + 34, { width: addressWidth, align: 'center' });
       }
 
       doc.font('Helvetica-Bold').fontSize(11).fillColor('#000000')
-        .text(`Payslip for the month of ${monthName} ${payslip.year}`, left, top + 56, {
+        .text(`Payslip for the month of ${monthName} ${payslip.year}`, left, subtitleY, {
           width: boxWidth,
           align: 'center',
         });
