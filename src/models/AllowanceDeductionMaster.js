@@ -23,6 +23,11 @@ const masterRevisionSchema = new mongoose.Schema(
     ],
     isBalancing: { type: Boolean, default: false },
     isTaxable: { type: Boolean, default: false },
+    netPayDeductionMode: {
+      type: String,
+      enum: ['FULL', 'HALF'],
+      default: 'FULL',
+    },
   },
   { timestamps: true }
 );
@@ -60,6 +65,11 @@ const masterSchema = new mongoose.Schema(
       default: false,
     },
     isTaxable: { type: Boolean, default: false },
+    netPayDeductionMode: {
+      type: String,
+      enum: ['FULL', 'HALF'],
+      default: 'FULL',
+    },
     isActive: { type: Boolean, default: true, index: true },
     displayOrder: { type: Number, default: 0 },
     effectiveFrom: { type: Date, default: Date.now },

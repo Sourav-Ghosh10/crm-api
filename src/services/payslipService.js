@@ -37,6 +37,7 @@ const resolveMasterForDate = (master, targetDate) => {
     slabs: matched.slabs,
     isBalancing: matched.isBalancing,
     isTaxable: matched.isTaxable,
+    netPayDeductionMode: matched.netPayDeductionMode || masterObj.netPayDeductionMode || 'FULL',
     effectiveFrom: matched.effectiveFrom,
   };
 };
@@ -51,12 +52,12 @@ const resolveSalaryConfigMastersForDate = (salaryConfig, targetDate) => {
   return cfg;
 };
 
-const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualOverrides = {}, additionalEarnings = []) => {
+const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualOverrides = {}, additionalEarnings = [], _skipConfigDelta = false) => {
   const items = [];
   let grossEarnings = 0;
   let totalDeductions = 0;
+  let netPayDeductions = 0;
   let basicComponentValue = 0;
-  let manualEarningDelta = 0;
 
   const baseAmount = Number(salaryConfig.monthlyCTC || salaryConfig.basicSalary || 0);
   const safeTotalDays = Number(totalDays) || 30;
@@ -75,7 +76,6 @@ const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualO
   });
 
   const recordItem = (master, rawFinalAmount, isManualOverride) => {
-    const defaultRounded = Math.round(rawFinalAmount);
     let finalAmount = rawFinalAmount;
     let overridden = isManualOverride;
 
@@ -87,9 +87,11 @@ const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualO
     }
 
     const rounded = Math.round(finalAmount);
-    if (hasPayslipOverride && master.type === 'ALLOWANCE') {
-      manualEarningDelta += (rounded - defaultRounded);
-    }
+    const deductionMode = master.type === 'DEDUCTION' ? (master.netPayDeductionMode || 'FULL') : undefined;
+    const netDeductionAmount =
+      master.type === 'DEDUCTION'
+        ? (deductionMode === 'HALF' ? Math.round(rounded / 2) : rounded)
+        : undefined;
 
     items.push({
       masterId: master._id,
@@ -98,10 +100,14 @@ const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualO
       type: master.type,
       amount: rounded,
       isManualOverride: overridden,
+      ...(deductionMode ? { netPayDeductionMode: deductionMode, netDeductionAmount } : {}),
     });
 
     if (master.type === 'ALLOWANCE') grossEarnings += rounded;
-    else totalDeductions += rounded;
+    else {
+      totalDeductions += rounded;
+      netPayDeductions += netDeductionAmount;
+    }
 
     resolvedIds.add(mId);
   };
@@ -214,13 +220,35 @@ const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualO
     additionalEarningsTotal += rounded;
   }
 
-  // Net Pay = (Prorated Monthly CTC + Manual Earning Overrides Delta + Additional Earnings) - Total Deductions
+  // Net Pay = (Prorated Monthly CTC + Earning Overrides Delta + Additional Earnings) - Total Deductions
   // (Falls back to grossEarnings - totalDeductions only if monthlyCTC is not set)
   const roundedAdjustedCTC = Math.round(adjustedCTC);
+  let earningDelta = 0;
+  if (!_skipConfigDelta && roundedAdjustedCTC > 0) {
+    const hasAnyAllowanceOverride = activeItems.some(
+      (item) =>
+        item.masterId?.type === 'ALLOWANCE' &&
+        (hasNumericOverride(item.overrideValue) || hasNumericOverride(manualOverrides[String(item.masterId._id)]))
+    );
+    if (hasAnyAllowanceOverride) {
+      const baseline = calculatePayslipComponents(
+        {
+          ...salaryConfig,
+          items: (salaryConfig.items || []).map((i) => ({ ...i, overrideValue: null })),
+        },
+        totalDays,
+        daysWorked,
+        {},
+        [],
+        true
+      );
+      earningDelta = (grossEarnings - additionalEarningsTotal) - baseline.grossEarnings;
+    }
+  }
   const netPayBase = roundedAdjustedCTC > 0
-    ? roundedAdjustedCTC + manualEarningDelta + additionalEarningsTotal
+    ? roundedAdjustedCTC + earningDelta + additionalEarningsTotal
     : grossEarnings;
-  const netPay = Math.round(netPayBase - totalDeductions);
+  const netPay = Math.round(netPayBase - netPayDeductions);
 
   return {
     items,

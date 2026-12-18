@@ -49,6 +49,7 @@ const allowanceDeductionService = {
       slabs: data.slabs || [],
       isBalancing: Boolean(data.isBalancing),
       isTaxable: Boolean(data.isTaxable),
+      netPayDeductionMode: data.netPayDeductionMode || 'FULL',
     };
 
     const master = await AllowanceDeductionMaster.create({
@@ -80,6 +81,7 @@ const allowanceDeductionService = {
           slabs: existing.slabs || [],
           isBalancing: existing.isBalancing,
           isTaxable: existing.isTaxable,
+          netPayDeductionMode: existing.netPayDeductionMode || 'FULL',
         },
       ];
     }
@@ -107,6 +109,7 @@ const allowanceDeductionService = {
         slabs: rest.slabs ?? existing.slabs,
         isBalancing: rest.isBalancing ?? existing.isBalancing,
         isTaxable: rest.isTaxable ?? existing.isTaxable,
+        netPayDeductionMode: rest.netPayDeductionMode ?? existing.netPayDeductionMode ?? 'FULL',
       });
     } else if (existing.revisions.length > 0) {
       // Update the latest/current revision in place
@@ -121,6 +124,7 @@ const allowanceDeductionService = {
       if (rest.slabs !== undefined) targetRev.slabs = rest.slabs;
       if (rest.isBalancing !== undefined) targetRev.isBalancing = rest.isBalancing;
       if (rest.isTaxable !== undefined) targetRev.isTaxable = rest.isTaxable;
+      if (rest.netPayDeductionMode !== undefined) targetRev.netPayDeductionMode = rest.netPayDeductionMode;
     }
 
     // Sort revisions newest first
@@ -147,6 +151,7 @@ const allowanceDeductionService = {
       existing.slabs = activeRev.slabs;
       existing.isBalancing = activeRev.isBalancing;
       existing.isTaxable = activeRev.isTaxable;
+      existing.netPayDeductionMode = activeRev.netPayDeductionMode || 'FULL';
     }
 
     await existing.save();
