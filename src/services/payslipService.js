@@ -52,6 +52,51 @@ const resolveSalaryConfigMastersForDate = (salaryConfig, targetDate) => {
   return cfg;
 };
 
+const enrichPayslipsWithDeductionModes = async (payslips) => {
+  const list = Array.isArray(payslips) ? payslips : [payslips];
+  const missingMasterIds = new Set();
+
+  for (const ps of list) {
+    for (const item of ps?.items || []) {
+      if (item.type === 'DEDUCTION' && !item.netPayDeductionMode && item.masterId) {
+        missingMasterIds.add(String(item.masterId));
+      }
+    }
+  }
+
+  if (missingMasterIds.size === 0) return payslips;
+
+  const masters = await AllowanceDeductionMaster.find({
+    _id: { $in: Array.from(missingMasterIds) },
+  }).lean();
+  const masterMap = new Map(masters.map((m) => [String(m._id), m]));
+
+  for (const ps of list) {
+    if (!ps?.items) continue;
+    const periodEnd = ps.year && ps.month
+      ? new Date(Date.UTC(Number(ps.year), Number(ps.month), 0, 23, 59, 59, 999))
+      : null;
+
+    ps.items = ps.items.map((item) => {
+      if (item.type !== 'DEDUCTION' || item.netPayDeductionMode || !item.masterId) {
+        return item;
+      }
+      const rawMaster = masterMap.get(String(item.masterId));
+      if (!rawMaster) return item;
+      const resolvedMaster = resolveMasterForDate(rawMaster, periodEnd);
+      const mode = resolvedMaster.netPayDeductionMode || 'FULL';
+      const rounded = Math.round(Number(item.amount || 0));
+      return {
+        ...item,
+        netPayDeductionMode: mode,
+        netDeductionAmount: mode === 'HALF' ? Math.round(rounded / 2) : rounded,
+      };
+    });
+  }
+
+  return payslips;
+};
+
 const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualOverrides = {}, additionalEarnings = [], _skipConfigDelta = false) => {
   const items = [];
   let grossEarnings = 0;
@@ -282,6 +327,8 @@ const payslipService = {
       Payslip.countDocuments(query),
     ]);
 
+    await enrichPayslipsWithDeductionModes(payslips);
+
     return { payslips, total };
   },
 
@@ -293,6 +340,7 @@ const payslipService = {
     if (!payslip) {
       throw new NotFoundError('Payslip not found');
     }
+    await enrichPayslipsWithDeductionModes(payslip);
     return payslip;
   },
 
@@ -387,7 +435,7 @@ const payslipService = {
   },
 
   sendPayslipEmail: async (id) => {
-    const payslip = await Payslip.findById(id).populate('employeeId');
+    const payslip = await Payslip.findById(id).populate('employeeId').lean();
     if (!payslip) {
       throw new NotFoundError('Payslip not found');
     }
@@ -396,6 +444,8 @@ const payslipService = {
     if (!user || !user.personalInfo?.email) {
       throw new ConflictError('Employee email not found');
     }
+
+    await enrichPayslipsWithDeductionModes(payslip);
 
     let pdfBuffer = null;
     try {
@@ -421,6 +471,8 @@ const payslipService = {
     if (!payslip) {
       throw new NotFoundError('Payslip not found');
     }
+
+    await enrichPayslipsWithDeductionModes(payslip);
 
     const user = payslip.employeeId || {};
     let officeLocation = null;

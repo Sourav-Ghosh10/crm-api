@@ -189,6 +189,16 @@ const generatePayslipPDF = async (payslip, user = {}, officeLocation = null) => 
 
       const allowances = (payslip.items || []).filter((item) => item.type === 'ALLOWANCE');
       const deductions = (payslip.items || []).filter((item) => item.type === 'DEDUCTION');
+      const getDisplayedDeductionAmount = (ded) => {
+        if (typeof ded?.netDeductionAmount === 'number') {
+          return Math.round(ded.netDeductionAmount);
+        }
+        const raw = Number(ded?.amount || 0);
+        if (ded?.netPayDeductionMode === 'HALF') {
+          return Math.round(raw / 2);
+        }
+        return Math.round(raw);
+      };
       const rowCount = Math.max(allowances.length, deductions.length, 5);
       const dataRowH = 21;
 
@@ -210,7 +220,7 @@ const generatePayslipPDF = async (payslip, user = {}, officeLocation = null) => 
             .text(amtStr, colX[2] + 6, yCursor + 6, { width: colWidths[2] - 12, align: 'right' });
         }
         if (ded) {
-          const dedStr = Math.round(Number(ded.amount || 0)).toLocaleString('en-IN');
+          const dedStr = getDisplayedDeductionAmount(ded).toLocaleString('en-IN');
           doc.font('Helvetica').fontSize(9).fillColor('#000000')
             .text(ded.name || '', colX[3] + 6, yCursor + 6, { width: colWidths[3] - 12, ellipsis: true })
             .text(dedStr, colX[4] + 6, yCursor + 6, { width: colWidths[4] - 12, align: 'right' });
@@ -225,7 +235,10 @@ const generatePayslipPDF = async (payslip, user = {}, officeLocation = null) => 
       doc.rect(left, yCursor, boxWidth, totalRowH).strokeColor('#000000').lineWidth(0.8).stroke();
 
       const grossStr = String(Math.round(Number(payslip.grossEarnings || 0)));
-      const dedTotalStr = String(Math.round(Number(payslip.totalDeductions || 0)));
+      const displayedTotalDeductions = deductions.length > 0
+        ? deductions.reduce((sum, ded) => sum + getDisplayedDeductionAmount(ded), 0)
+        : Math.round(Number(payslip.totalDeductions || 0));
+      const dedTotalStr = String(displayedTotalDeductions);
 
       doc.font('Helvetica-Bold').fontSize(9).fillColor('#000000')
         .text('Total Earnings: INR.', colX[0] + 6, yCursor + 6, { width: colWidths[0] - 12 })

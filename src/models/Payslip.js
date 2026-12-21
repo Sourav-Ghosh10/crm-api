@@ -9,6 +9,8 @@ const payslipItemSchema = new mongoose.Schema({
   code: { type: String, required: true },   // snapshot from master
   type: { type: String, enum: ['ALLOWANCE', 'DEDUCTION'], required: true },
   amount: { type: Number, required: true, min: 0 },
+  netPayDeductionMode: { type: String, enum: ['FULL', 'HALF'] },
+  netDeductionAmount: { type: Number, min: 0 },
   isManualOverride: { type: Boolean, default: false },
 });
 
