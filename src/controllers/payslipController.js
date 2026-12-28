@@ -101,6 +101,19 @@ const payslipController = {
     }
   },
 
+  updatePayslip: async (req, res, next) => {
+    try {
+      const payslip = await payslipService.updatePayslip(req.params.id, req.body);
+      res.status(200).json({
+        success: true,
+        message: 'Payslip updated successfully',
+        data: payslip,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+
   deletePayslip: async (req, res, next) => {
     try {
       await payslipService.deletePayslip(req.params.id);

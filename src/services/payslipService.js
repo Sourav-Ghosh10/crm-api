@@ -425,6 +425,82 @@ const payslipService = {
     return payslip;
   },
 
+  updatePayslip: async (id, data) => {
+    const existing = await Payslip.findById(id).lean();
+    if (!existing) {
+      throw new NotFoundError('Payslip not found');
+    }
+
+    await enrichPayslipsWithDeductionModes(existing);
+    const existingModeByKey = new Map();
+    for (const item of existing.items || []) {
+      const key = item.masterId ? String(item.masterId) : `${item.type}:${item.code}:${item.name}`;
+      if (item.netPayDeductionMode) {
+        existingModeByKey.set(key, item.netPayDeductionMode);
+      }
+    }
+
+    let grossEarnings = 0;
+    let totalDeductions = 0;
+    let netPayDeductions = 0;
+
+    const updatedItems = (data.items || []).map((item) => {
+      const rounded = Math.round(Number(item.amount || 0));
+      const key = item.masterId ? String(item.masterId) : `${item.type}:${item.code}:${item.name}`;
+      if (item.type === 'ALLOWANCE') {
+        grossEarnings += rounded;
+        return {
+          masterId: item.masterId || null,
+          name: item.name,
+          code: item.code,
+          type: 'ALLOWANCE',
+          amount: rounded,
+          isManualOverride: item.isManualOverride !== undefined ? Boolean(item.isManualOverride) : true,
+        };
+      }
+
+      const mode = item.netPayDeductionMode || existingModeByKey.get(key) || 'FULL';
+      const netDeductionAmount = mode === 'HALF' ? Math.round(rounded / 2) : rounded;
+      totalDeductions += rounded;
+      netPayDeductions += netDeductionAmount;
+
+      return {
+        masterId: item.masterId || null,
+        name: item.name,
+        code: item.code,
+        type: 'DEDUCTION',
+        amount: rounded,
+        netPayDeductionMode: mode,
+        netDeductionAmount,
+        isManualOverride: item.isManualOverride !== undefined ? Boolean(item.isManualOverride) : true,
+      };
+    });
+
+    const netPay = Math.max(0, Math.round(grossEarnings - netPayDeductions));
+
+    const updatePayload = {
+      items: updatedItems,
+      grossEarnings: Math.round(grossEarnings * 100) / 100,
+      totalDeductions: Math.round(totalDeductions * 100) / 100,
+      netPay,
+      isManual: true,
+      updatedAt: new Date(),
+    };
+
+    if (data.totalDays !== undefined) updatePayload.totalDays = data.totalDays;
+    if (data.daysWorked !== undefined) updatePayload.daysWorked = data.daysWorked;
+    if (data.lopDays !== undefined) updatePayload.lopDays = data.lopDays;
+
+    const updated = await Payslip.findByIdAndUpdate(id, updatePayload, { new: true })
+      .populate('employeeId', 'employeeId personalInfo employment')
+      .populate('salaryConfigId')
+      .lean();
+
+    await enrichPayslipsWithDeductionModes(updated);
+    logger.info(`Payslip updated: ${id}`);
+    return updated;
+  },
+
   deletePayslip: async (id) => {
     const payslip = await Payslip.findByIdAndDelete(id);
     if (!payslip) {

@@ -89,6 +89,21 @@ const payrollValidator = {
   updatePayslipStatusSchema: Joi.object({
     status: Joi.string().valid('DRAFT', 'FINALIZED', 'CANCELLED').required(),
   }),
+
+  updatePayslipSchema: Joi.object({
+    totalDays: Joi.number().min(1).max(31).optional(),
+    daysWorked: Joi.number().min(0).max(31).optional(),
+    lopDays: Joi.number().integer().min(0).optional(),
+    items: Joi.array().items(Joi.object({
+      masterId: Joi.string().pattern(/^[0-9a-fA-F]{24}$/).allow(null, '').optional(),
+      name: Joi.string().trim().min(1).required(),
+      code: Joi.string().trim().min(1).required(),
+      type: Joi.string().valid('ALLOWANCE', 'DEDUCTION').required(),
+      amount: Joi.number().min(0).required(),
+      netPayDeductionMode: Joi.string().valid('FULL', 'HALF').optional(),
+      isManualOverride: Joi.boolean().optional(),
+    })).min(1).required(),
+  }),
 };
 
 module.exports = payrollValidator;

@@ -4,7 +4,8 @@ const { authenticate } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const { 
   generatePayslipSchema, 
-  updatePayslipStatusSchema 
+  updatePayslipStatusSchema,
+  updatePayslipSchema,
 } = require('../validators/payrollValidator');
 const { idParamSchema } = require('../validators/commonValidator');
 
@@ -176,6 +177,7 @@ router.post('/generate', validate(generatePayslipSchema), payslipController.gene
  */
 router.get('/:id/pdf', validate(idParamSchema, 'params'), payslipController.downloadPayslipPDF);
 router.get('/:id', validate(idParamSchema, 'params'), payslipController.getPayslipById);
+router.put('/:id', validate(idParamSchema, 'params'), validate(updatePayslipSchema), payslipController.updatePayslip);
 router.delete('/:id', validate(idParamSchema, 'params'), payslipController.deletePayslip);
 
 /**
