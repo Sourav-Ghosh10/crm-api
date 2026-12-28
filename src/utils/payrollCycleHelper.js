@@ -40,6 +40,31 @@ const getPayrollCycleInterval = async (year, month, timezone = 'Asia/Kolkata') =
     }
 };
 
+const getActivePayrollCycle = async (nowDate = new Date(), timezone = 'Asia/Kolkata') => {
+    const setting = await SystemSettings.findOne({ key: 'payroll_cycle_settings' }).lean();
+    const settings = (setting && setting.value) ? setting.value : { startDay: 1, endDay: 31 };
+
+    const startDay = parseInt(settings.startDay || 1, 10);
+    const endDay = parseInt(settings.endDay || 31, 10);
+    const nowMoment = moment(nowDate).tz(timezone);
+
+    let anchorMoment = nowMoment.clone();
+    if (startDay !== 1 && startDay > endDay && nowMoment.date() >= startDay) {
+        anchorMoment = nowMoment.clone().add(1, 'month');
+    }
+
+    const year = anchorMoment.year();
+    const month = anchorMoment.month() + 1; // 1-12
+    const interval = await getPayrollCycleInterval(year, month, timezone);
+
+    return {
+        year,
+        month,
+        ...interval,
+    };
+};
+
 module.exports = {
-    getPayrollCycleInterval
+    getPayrollCycleInterval,
+    getActivePayrollCycle,
 };

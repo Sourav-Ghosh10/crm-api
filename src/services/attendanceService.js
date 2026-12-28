@@ -4,6 +4,7 @@ const Holiday = require('../models/Holiday');
 const User = require('../models/User');
 const Leave = require('../models/Leave');
 const SystemSettings = require('../models/SystemSettings');
+const { getPayrollCycleInterval, getActivePayrollCycle } = require('../utils/payrollCycleHelper');
 const { ATTENDANCE_STATUS } = require('../config/constants');
 const { BadRequestError, NotFoundError } = require('../utils/errors');
 const moment = require('moment-timezone');
@@ -704,10 +705,12 @@ const attendanceService = {
 
         const todayStr = moment(now).tz(timezone).format('YYYY-MM-DD');
         const today = moment.utc(todayStr).toDate();
-        const monthStartStr = moment(now).tz(timezone).startOf('month').format('YYYY-MM-DD');
-        const monthStart = moment.utc(monthStartStr).toDate();
-        const monthEndStr = moment(now).tz(timezone).endOf('month').format('YYYY-MM-DD');
-        const monthEnd = moment.utc(monthEndStr).toDate();
+        const activeCycle = await getActivePayrollCycle(now, timezone);
+        const cycleStartStr = moment(activeCycle.startDate).tz(timezone).format('YYYY-MM-DD');
+        const cycleEndStr = moment(activeCycle.endDate).tz(timezone).format('YYYY-MM-DD');
+        const monthStart = moment.utc(cycleStartStr).startOf('day').toDate();
+        const monthEnd = moment.utc(cycleEndStr).endOf('day').toDate();
+        const countUpToDate = today <= monthEnd ? today : monthEnd;
 
         const [attendance, holidays, schedules, monthlyAttendanceCount] = await Promise.all([
             Attendance.findOne({ employeeId: userId, date: today }).populate('breaks.breakType').lean(),
@@ -718,15 +721,18 @@ const attendanceService = {
             }).lean(),
             Attendance.countDocuments({
                 employeeId: userId,
-                date: { $gte: monthStart, $lte: today },
+                date: { $gte: monthStart, $lte: countUpToDate },
                 status: { $in: ['present', 'half-day', 'client-visit', 'late'] }
             })
         ]);
 
-        // Calculate monthly off days and target hours
+        // Calculate cycle off days, holidays, and target hours
         const isHolidayApplicable = userBasic ? userBasic.isHolidayApplicable : true;
         const holidayDates = isHolidayApplicable ? holidays.map(h => moment.utc(h.date).format('YYYY-MM-DD')) : [];
-        const shiftDates = schedules.filter(s => s.shiftType !== 'off').map(s => moment.utc(s.date).format('YYYY-MM-DD'));
+        const scheduleMap = {};
+        schedules.forEach(s => {
+            scheduleMap[moment.utc(s.date).format('YYYY-MM-DD')] = s.shiftType;
+        });
 
         let monthlyTargetHours = 0;
         schedules.forEach(s => {
@@ -744,26 +750,31 @@ const attendanceService = {
         });
 
         const offDays = [];
-        const daysInMonth = moment(now).tz(timezone).daysInMonth();
-        for (let i = 1; i <= daysInMonth; i++) {
-            const dateStr = moment(now).tz(timezone).date(i).format('YYYY-MM-DD');
-            if (!holidayDates.includes(dateStr) && !shiftDates.includes(dateStr)) {
-                offDays.push(dateStr);
-            }
-        }
-
-        // Calculate Attendance Percentage (Present Days / Expected Work Days So Far)
+        let cycleHolidayCount = 0;
+        let totalCycleDays = 0;
         let expectedWorkDaysSoFar = 0;
-        const currentMoment = moment.tz(monthStartStr, 'YYYY-MM-DD', timezone);
-        const todayMoment = moment.tz(todayStr, 'YYYY-MM-DD', timezone);
 
-        while (currentMoment.isSameOrBefore(todayMoment)) {
-            const dateStr = currentMoment.format('YYYY-MM-DD');
-            // A day is expected working if it's in shiftDates AND not a holiday
-            if (shiftDates.includes(dateStr) && !holidayDates.includes(dateStr)) {
+        const cursorMoment = moment.tz(cycleStartStr, 'YYYY-MM-DD', timezone);
+        const endMoment = moment.tz(cycleEndStr, 'YYYY-MM-DD', timezone);
+
+        while (cursorMoment.isSameOrBefore(endMoment)) {
+            totalCycleDays++;
+            const dateStr = cursorMoment.format('YYYY-MM-DD');
+            const dayOfWeek = cursorMoment.day(); // 0 Sun, 6 Sat
+            const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+            const isHoliday = holidayDates.includes(dateStr);
+            const schedType = scheduleMap[dateStr];
+            const isOffDay = !isHoliday && (schedType === 'off' || (!schedType && isWeekend));
+
+            if (isHoliday) {
+                cycleHolidayCount++;
+            } else if (isOffDay) {
+                offDays.push(dateStr);
+            } else if (dateStr <= todayStr) {
                 expectedWorkDaysSoFar++;
             }
-            currentMoment.add(1, 'day');
+
+            cursorMoment.add(1, 'day');
         }
 
         const monthlyAttendancePercentage = expectedWorkDaysSoFar > 0
@@ -773,10 +784,20 @@ const attendanceService = {
         const monthlyOffStats = {
             monthlyOffDays: offDays,
             monthlyOffDaysCount: offDays.length,
+            monthlyHolidaysCount: cycleHolidayCount,
+            monthlyTotalDays: totalCycleDays,
             monthlyPresentDays: monthlyAttendanceCount,
             monthlyWorkingDaysSoFar: expectedWorkDaysSoFar,
             monthlyTargetHours: Number(monthlyTargetHours.toFixed(2)),
-            monthlyAttendancePercentage
+            monthlyAttendancePercentage,
+            payrollCycle: {
+                year: activeCycle.year,
+                month: activeCycle.month,
+                startDate: cycleStartStr,
+                endDate: cycleEndStr,
+                startDay: activeCycle.startDay,
+                endDay: activeCycle.endDay,
+            },
         };
 
         // Check open shift state (supports active overnight shifts & configurable logout threshold)
@@ -849,14 +870,25 @@ const attendanceService = {
         const userBasic = await User.findById(userId).select('employment.timezone isHolidayApplicable').lean();
         const timezone = userBasic?.employment?.timezone || 'Asia/Kolkata';
 
-        const targetYear = year ? Number(year) : moment(now).tz(timezone).year();
-        const targetMonth = month ? Number(month) : moment(now).tz(timezone).month() + 1; // 1-12
+        let targetYear;
+        let targetMonth;
+        let cycleInterval;
 
-        const monthStartMoment = moment.tz(`${targetYear}-${String(targetMonth).padStart(2, '0')}-01`, 'YYYY-MM-DD', timezone).startOf('day');
-        const daysInMonth = monthStartMoment.daysInMonth();
+        if (year && month) {
+            targetYear = Number(year);
+            targetMonth = Number(month);
+            cycleInterval = await getPayrollCycleInterval(targetYear, targetMonth, timezone);
+        } else {
+            const activeCycle = await getActivePayrollCycle(now, timezone);
+            targetYear = activeCycle.year;
+            targetMonth = activeCycle.month;
+            cycleInterval = activeCycle;
+        }
 
-        const monthStart = moment.utc(`${targetYear}-${String(targetMonth).padStart(2, '0')}-01`).startOf('day').toDate();
-        const monthEnd = moment.utc(`${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`).endOf('day').toDate();
+        const cycleStartStr = moment(cycleInterval.startDate).tz(timezone).format('YYYY-MM-DD');
+        const cycleEndStr = moment(cycleInterval.endDate).tz(timezone).format('YYYY-MM-DD');
+        const monthStart = moment.utc(cycleStartStr).startOf('day').toDate();
+        const monthEnd = moment.utc(cycleEndStr).endOf('day').toDate();
 
         const [attendanceList, holidays, schedules, leaves] = await Promise.all([
             Attendance.find({
@@ -917,9 +949,13 @@ const attendanceService = {
         let holidayCount = 0;
         let offDayCount = 0;
 
-        for (let d = 1; d <= daysInMonth; d++) {
-            const dateStr = `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-            const dayMoment = moment.tz(dateStr, 'YYYY-MM-DD', timezone);
+        const dayCursor = moment.tz(cycleStartStr, 'YYYY-MM-DD', timezone);
+        const dayEnd = moment.tz(cycleEndStr, 'YYYY-MM-DD', timezone);
+
+        while (dayCursor.isSameOrBefore(dayEnd)) {
+            const dateStr = dayCursor.format('YYYY-MM-DD');
+            const d = dayCursor.date();
+            const dayMoment = dayCursor.clone();
             const dayOfWeek = dayMoment.day(); // 0 Sun, 6 Sat
             const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
             const isToday = dateStr === todayStr;
@@ -990,16 +1026,23 @@ const attendanceService = {
             days.push({
                 dateStr,
                 dayNum: d,
+                monthNum: dayCursor.month() + 1,
+                yearNum: dayCursor.year(),
                 status,
                 label,
                 isToday,
                 isPast
             });
+            dayCursor.add(1, 'day');
         }
 
         return {
             year: targetYear,
             month: targetMonth,
+            cycleStartDate: cycleStartStr,
+            cycleEndDate: cycleEndStr,
+            startDay: cycleInterval.startDay,
+            endDay: cycleInterval.endDay,
             days,
             summaryStats: {
                 present: presentCount,
