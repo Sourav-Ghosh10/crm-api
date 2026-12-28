@@ -699,8 +699,8 @@ const attendanceService = {
     getAttendanceStatus: async (userId) => {
         const now = getRealTime();
         
-        // Fetch user basic info including timezone
-        const userBasic = await User.findById(userId).select('employment.timezone isHolidayApplicable').lean();
+        // Fetch user basic info including timezone and default workingHours
+        const userBasic = await User.findById(userId).select('employment.timezone employment.workingHours isHolidayApplicable').lean();
         const timezone = userBasic?.employment?.timezone || 'Asia/Kolkata';
 
         const todayStr = moment(now).tz(timezone).format('YYYY-MM-DD');
@@ -730,25 +730,44 @@ const attendanceService = {
         const isHolidayApplicable = userBasic ? userBasic.isHolidayApplicable : true;
         const holidayDates = isHolidayApplicable ? holidays.map(h => moment.utc(h.date).format('YYYY-MM-DD')) : [];
         const scheduleMap = {};
+        const scheduleHoursMap = {};
+        let firstScheduleHours = 0;
         schedules.forEach(s => {
-            scheduleMap[moment.utc(s.date).format('YYYY-MM-DD')] = s.shiftType;
-        });
-
-        let monthlyTargetHours = 0;
-        schedules.forEach(s => {
+            const dateStr = moment.utc(s.date).format('YYYY-MM-DD');
+            scheduleMap[dateStr] = s.shiftType;
             if (s.shiftType !== 'off' && s.startTime && s.endTime) {
                 const len = Math.min(s.startTime.length, s.endTime.length);
+                let dayHours = 0;
                 for (let i = 0; i < len; i++) {
                     const start = moment.tz(s.startTime[i], 'HH:mm', timezone);
                     const end = moment.tz(s.endTime[i], 'HH:mm', timezone);
                     if (!end.isAfter(start)) {
                         end.add(1, 'day');
                     }
-                    monthlyTargetHours += end.diff(start, 'hours', true);
+                    dayHours += end.diff(start, 'hours', true);
+                }
+                scheduleHoursMap[dateStr] = dayHours;
+                if (firstScheduleHours === 0 && dayHours > 0) {
+                    firstScheduleHours = dayHours;
                 }
             }
         });
 
+        let defaultDailyHours = 9;
+        const empWorkingHours = userBasic?.employment?.workingHours;
+        if (empWorkingHours?.startTime && empWorkingHours?.endTime) {
+            const start = moment.tz(empWorkingHours.startTime, 'HH:mm', timezone);
+            const end = moment.tz(empWorkingHours.endTime, 'HH:mm', timezone);
+            if (!end.isAfter(start)) {
+                end.add(1, 'day');
+            }
+            const diff = end.diff(start, 'hours', true);
+            if (diff > 0) defaultDailyHours = diff;
+        } else if (firstScheduleHours > 0) {
+            defaultDailyHours = firstScheduleHours;
+        }
+
+        let monthlyTargetHours = 0;
         const offDays = [];
         let cycleHolidayCount = 0;
         let totalCycleDays = 0;
@@ -770,8 +789,11 @@ const attendanceService = {
                 cycleHolidayCount++;
             } else if (isOffDay) {
                 offDays.push(dateStr);
-            } else if (dateStr <= todayStr) {
-                expectedWorkDaysSoFar++;
+            } else {
+                monthlyTargetHours += scheduleHoursMap[dateStr] ?? defaultDailyHours;
+                if (dateStr <= todayStr) {
+                    expectedWorkDaysSoFar++;
+                }
             }
 
             cursorMoment.add(1, 'day');
