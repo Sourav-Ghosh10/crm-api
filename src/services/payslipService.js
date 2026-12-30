@@ -7,6 +7,27 @@ const { generatePayslipPDF } = require('../utils/pdfGenerator');
 const { NotFoundError, ConflictError } = require('../utils/errors');
 const logger = require('../utils/logger');
 
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const isLocationRestricted = (user) => {
+  if (!user) return false;
+  const roleName = user.employment?.role && typeof user.employment.role === 'object'
+    ? user.employment.role.name
+    : user.employment?.role;
+
+  if (roleName && String(roleName).toLowerCase() === 'super admin') {
+    return false;
+  }
+
+  return Boolean(
+    user.isAdmin &&
+    Array.isArray(user.allowedLocations) &&
+    user.allowedLocations.length > 0 &&
+    !user.allowedLocations.includes('all') &&
+    !user.allowedLocations.includes('*')
+  );
+};
+
 const hasNumericOverride = (val) => val !== null && val !== undefined && val !== '' && !isNaN(Number(val));
 
 const isBasicComponent = (master) => {
@@ -305,7 +326,7 @@ const calculatePayslipComponents = (salaryConfig, totalDays, daysWorked, manualO
 };
 
 const payslipService = {
-  getPayslips: async ({ page, limit, filters }) => {
+  getPayslips: async ({ page, limit, filters, currentUser }) => {
     const query = {};
     if (filters.employeeId) query.employeeId = filters.employeeId;
     if (filters.month) query.month = filters.month;
@@ -315,6 +336,41 @@ const payslipService = {
     }
     if (filters.status) query.status = filters.status;
     else if (filters.excludeStatus) query.status = { $ne: filters.excludeStatus };
+
+    let locationCondition = null;
+    if (isLocationRestricted(currentUser)) {
+      const allowed = currentUser.allowedLocations.filter(Boolean);
+      if (filters.location && filters.location !== 'all') {
+        const reqLoc = String(filters.location).trim().toLowerCase();
+        const matched = allowed.find((al) => al.trim().toLowerCase() === reqLoc);
+        if (matched) {
+          locationCondition = { $regex: `^${escapeRegex(matched.trim())}$`, $options: 'i' };
+        } else {
+          locationCondition = { $in: allowed.map((al) => new RegExp(`^${escapeRegex(al.trim())}$`, 'i')) };
+        }
+      } else {
+        locationCondition = { $in: allowed.map((al) => new RegExp(`^${escapeRegex(al.trim())}$`, 'i')) };
+      }
+    } else if (filters.location && filters.location !== 'all') {
+      locationCondition = { $regex: `^${escapeRegex(String(filters.location).trim())}$`, $options: 'i' };
+    }
+
+    if (locationCondition) {
+      const matchedUsers = await User.find({ 'employment.location': locationCondition }).select('_id').lean();
+      const matchedUserIds = matchedUsers.map((u) => u._id);
+      if (query.employeeId) {
+        const requestedIdStr = String(query.employeeId);
+        const isMatched = matchedUserIds.some((id) => String(id) === requestedIdStr);
+        if (!isMatched) {
+          return { payslips: [], total: 0 };
+        }
+      } else {
+        if (matchedUserIds.length === 0) {
+          return { payslips: [], total: 0 };
+        }
+        query.employeeId = { $in: matchedUserIds };
+      }
+    }
 
     const [payslips, total] = await Promise.all([
       Payslip.find(query)

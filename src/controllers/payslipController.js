@@ -20,10 +20,11 @@ const payslipController = {
         month: req.query.month ? parseInt(req.query.month, 10) : undefined,
         year: req.query.year ? parseInt(req.query.year, 10) : undefined,
         status: req.query.status,
+        location: req.query.location,
         excludeStatus,
       };
 
-      const result = await payslipService.getPayslips({ page, limit, filters });
+      const result = await payslipService.getPayslips({ page, limit, filters, currentUser: req.user });
 
       res.status(200).json({
         success: true,
