@@ -1,14 +1,71 @@
 const SalaryConfig = require('../models/SalaryConfig');
+const User = require('../models/User');
 const { NotFoundError, BadRequestError } = require('../utils/errors');
 const logger = require('../utils/logger');
 
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const isLocationRestricted = (user) => {
+  if (!user) return false;
+  const roleName = user.employment?.role && typeof user.employment.role === 'object'
+    ? user.employment.role.name
+    : user.employment?.role;
+
+  if (roleName && String(roleName).toLowerCase() === 'super admin') {
+    return false;
+  }
+
+  return Boolean(
+    user.isAdmin &&
+    Array.isArray(user.allowedLocations) &&
+    user.allowedLocations.length > 0 &&
+    !user.allowedLocations.includes('all') &&
+    !user.allowedLocations.includes('*')
+  );
+};
+
 const salaryConfigService = {
-  getConfigs: async ({ page, limit, filters }) => {
+  getConfigs: async ({ page, limit, filters, currentUser }) => {
     const query = {};
     if (filters.isActive !== undefined) query.isActive = filters.isActive;
     if (filters.employeeId) query.employeeId = filters.employeeId;
     if (filters.employeeIds && filters.employeeIds.length > 0) {
       query.employeeId = { $in: filters.employeeIds };
+    }
+
+    let locationCondition = null;
+    if (isLocationRestricted(currentUser)) {
+      const allowed = currentUser.allowedLocations.filter(Boolean);
+      if (filters.location && filters.location !== 'all') {
+        const reqLoc = String(filters.location).trim().toLowerCase();
+        const matched = allowed.find((al) => al.trim().toLowerCase() === reqLoc);
+        if (matched) {
+          locationCondition = { $regex: `^${escapeRegex(matched.trim())}$`, $options: 'i' };
+        } else {
+          locationCondition = { $in: allowed.map((al) => new RegExp(`^${escapeRegex(al.trim())}$`, 'i')) };
+        }
+      } else {
+        locationCondition = { $in: allowed.map((al) => new RegExp(`^${escapeRegex(al.trim())}$`, 'i')) };
+      }
+    } else if (filters.location && filters.location !== 'all') {
+      locationCondition = { $regex: `^${escapeRegex(String(filters.location).trim())}$`, $options: 'i' };
+    }
+
+    if (locationCondition) {
+      const matchedUsers = await User.find({ 'employment.location': locationCondition }).select('_id').lean();
+      const matchedIds = matchedUsers.map((u) => u._id);
+      const matchedSet = new Set(matchedIds.map((id) => String(id)));
+
+      if (query.employeeId && query.employeeId.$in) {
+        const filteredIds = query.employeeId.$in.filter((id) => matchedSet.has(String(id)));
+        if (filteredIds.length === 0) return { configs: [], total: 0 };
+        query.employeeId = { $in: filteredIds };
+      } else if (query.employeeId) {
+        if (!matchedSet.has(String(query.employeeId))) return { configs: [], total: 0 };
+      } else {
+        if (matchedIds.length === 0) return { configs: [], total: 0 };
+        query.employeeId = { $in: matchedIds };
+      }
     }
 
     const [configs, total] = await Promise.all([

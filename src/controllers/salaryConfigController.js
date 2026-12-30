@@ -9,9 +9,10 @@ const salaryConfigController = {
         isActive: req.query.isActive === 'true' ? true : req.query.isActive === 'false' ? false : undefined,
         employeeId: req.query.employeeId,
         employeeIds: req.query.employeeIds ? req.query.employeeIds.split(',') : undefined,
+        location: req.query.location,
       };
 
-      const result = await salaryConfigService.getConfigs({ page, limit, filters });
+      const result = await salaryConfigService.getConfigs({ page, limit, filters, currentUser: req.user });
 
       res.status(200).json({
         success: true,
